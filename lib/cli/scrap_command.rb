@@ -109,7 +109,7 @@ module PodgenCLI
       is_language = config.type == "language"
       episode_urls = matching_entry&.[]("urls") || []
       can_exclude = is_language && episode_urls.any?
-      puts "--exclude: nothing to exclude (this episode records no source URL)" if @exclude && !can_exclude
+      puts "--exclude: nothing excluded (only a language pipeline episode with a recorded source URL can be)" if @exclude && !can_exclude
 
       # Fail before any file is deleted: the writers below load these strictly.
       # Ahead of the dry-run return, so a dry run reports what the real run

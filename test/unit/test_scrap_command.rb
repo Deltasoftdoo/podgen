@@ -214,7 +214,7 @@ class TestScrapCommand < Minitest::Test
     cmd = PodgenCLI::ScrapCommand.new(["scrappod", "2026-03-15", "--exclude"], {dry_run: true})
     out, = capture_io { cmd.run }
 
-    assert_includes out, "--exclude: nothing to exclude (this episode records no source URL)"
+    assert_includes out, "--exclude: nothing excluded (only a language pipeline episode with a recorded source URL can be)"
   ensure
     ENV.delete("PODGEN_ROOT")
   end

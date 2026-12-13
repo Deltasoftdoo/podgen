@@ -66,16 +66,16 @@ class RSSSource
     distribute_by_topic(topics, findings)
   end
 
-  # Fetches episode metadata with audio enclosures from configured feeds.
-  # Returns: [{ title:, description:, audio_url:, pub_date:, link:, feed_url: }]
-  # (feed_url: the configured entry's URL). Sorted newest-first. Excludes URLs in exclude_urls set.
-  # Whether the feed entry +feed_url+ listed +url+ at the last
-  # fetch_episodes, excluded items included (P29-1: a candidate whose feed
+  # Whether the feed entry +feed_url+ listed +url+ in a fetch_episodes of
+  # this source, excluded items included (P29-1: a candidate whose feed
   # still lists an earlier episode is a re-post of that same feed).
   def lists?(feed_url, url)
     listed.fetch(feed_url, Set.new).include?(UrlCleaner.clean(url))
   end
 
+  # Fetches episode metadata with audio enclosures from configured feeds.
+  # Returns: [{ title:, description:, audio_url:, pub_date:, link:, feed_url: }]
+  # (feed_url: the configured entry's URL). Sorted newest-first. Excludes URLs in exclude_urls set.
   def fetch_episodes(exclude_urls: Set.new)
     episodes = []
     # Compared cleaned on both sides: tracking parameters on an enclosure

@@ -376,8 +376,9 @@ module PodgenCLI
 
     # Probes the downloaded audio duration and rejects episodes outside the
     # configured min_length/max_length range. Returns nil to continue, an
-    # exit code to abort, or :excluded after an x at the prompt; unattended, an out-of-range episode raises
-    # LengthOutOfRange (acquire_rss picks the next candidate).
+    # exit code to abort, or :excluded after an x at the prompt; unattended,
+    # an out-of-range episode raises LengthOutOfRange (acquire_rss picks the
+    # next candidate).
     def enforce_length_post_download
       duration = AudioAssembler.probe_duration(@source_audio_path)
       @source_duration = duration
