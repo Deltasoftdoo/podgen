@@ -10,6 +10,7 @@ require_relative "loggable"
 require_relative "format_helper"
 require_relative "audio_assembler"
 require_relative "episode_filtering"
+require_relative "feed_guid_record"
 require_relative "transcript_renderer"
 require_relative "history_maps"
 require_relative "atomic_writer"
@@ -68,6 +69,7 @@ class RssGenerator
     episodes = scan_episodes
     log("Found #{episodes.length} episodes")
 
+    replaced = FeedGuidRecord.guids_in(@feed_path)
     doc = build_feed(episodes)
 
     formatter = REXML::Formatters::Pretty.new(2)
@@ -75,6 +77,8 @@ class RssGenerator
     xml = +%(<?xml version="1.0" encoding="UTF-8"?>\n)
     formatter.write(doc.root, xml)
     AtomicWriter.write(@feed_path, "#{xml}\n")
+    # Every guid this feed has carried stays on record (P29-3).
+    FeedGuidRecord.add(File.dirname(@feed_path), replaced + episodes.map { it[:filename] })
 
     log("Feed written to #{@feed_path}")
     @feed_path

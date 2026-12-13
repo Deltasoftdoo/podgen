@@ -7,6 +7,7 @@ require_relative "yaml_loader"
 require_relative "time_value"
 require_relative "episode_filtering"
 require_relative "episode_naming"
+require_relative "feed_guid_record"
 require_relative "guidelines_parser"
 require_relative "cover_resolver"
 
@@ -386,12 +387,14 @@ class PodcastConfig
   end
 
   # Guid texts of every feed on disk for this podcast (primary + language
-  # feeds). A plain text scan, so a feed REXML would reject still counts.
+  # feeds), plus the record of every guid those feeds have carried
+  # (FeedGuidRecord, P29-3): a regenerated feed drops a scrapped or moved
+  # episode, the record keeps its slot taken.
   private def served_feed_guids
     codes = language_codes.empty? ? [primary_language] : language_codes
-    codes.map { |c| File.join(File.dirname(@feed_path), feed_file_name(c)) }.uniq
-      .select { |path| File.file?(path) }
-      .flat_map { |path| File.read(path).scan(%r{<guid\b[^>]*>\s*([^<]*?)\s*</guid>}).flatten }
+    dir = File.dirname(@feed_path)
+    codes.map { |c| File.join(dir, feed_file_name(c)) }.uniq
+      .flat_map { |path| FeedGuidRecord.guids_in(path) } | FeedGuidRecord.read(dir)
   end
 
   def script_path(date = Date.today)

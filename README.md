@@ -199,9 +199,11 @@ podgen move bajke '2026-05-16+' 2026-05-18
 # the site is regenerated without its page, and the ids of its uploaded copies,
 # which stay online, are printed before they leave uploads.yml; the listening-archive
 # pair of a cut source is kept and named)
-# The feed on disk is not rewritten by scrap; while it still lists the
-# scrapped episode's <guid>, a same-day regenerate takes the next suffix
-# (2026-03-15 -> 2026-03-15a), so podcast apps never see one guid with new audio.
+# The feed on disk is not rewritten by scrap. A <guid> a feed has ever carried
+# stays on record in output/<podcast>/feed_guids.yml, so a later episode for
+# that day takes the next suffix (2026-03-15 -> 2026-03-15a), also after the
+# feed was regenerated: podcast apps never see one guid with new audio.
+# `move` protects the vacated day the same way.
 podgen scrap ruby_world
 
 # Scrap a specific episode by date (with optional suffix for multi-episode days)
@@ -1768,6 +1770,7 @@ podgen/
 │   │   └── transcript_merger.rb   # Claude merge of multi-engine transcripts
 │   ├── episode_source.rb     # Episode acquisition: local/YouTube/RSS, dedup, length filter
 │   ├── title_match.rb        # Normalized-title match for the re-post guard
+│   ├── feed_guid_record.rb   # Union-only record of every guid written to a feed
 │   ├── repost_check.rb       # Re-post detection by text against published transcripts
 │   ├── story_screen.rb       # Screens a story source before any cut: a tale, the show's language, the bulk of the audio
 │   ├── youtube_downloader.rb # yt-dlp wrapper (metadata, audio download, captions)
@@ -1893,6 +1896,7 @@ podgen/
 │   ├── uploads.yml           # Upload tracking (LingQ, YouTube, X)
 │   ├── priority_links.yml    # Queued priority links
 │   ├── excluded_urls.yml     # URLs excluded from future episodes
+│   ├── feed_guids.yml        # Every <guid> the feeds have carried (a scrapped or moved slot is not reused)
 │   ├── research_cache/       # Cached source results (24h)
 │   ├── debug/                # First-attempt review bundles (BLOCKER runs); raw script responses (opt-in)
 │   ├── run.lock              # Held while a generate runs
