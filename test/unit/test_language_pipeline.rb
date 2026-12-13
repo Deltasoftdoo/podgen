@@ -515,6 +515,23 @@ class TestLanguagePipeline < Minitest::Test
     assert_includes pipeline.warnings.first, "404"
   end
 
+  # P29-2: a candidate's cover comes from its own data or the config
+  # chain, never from a candidate rejected earlier in the run.
+  def test_acquire_rss_next_candidate_does_not_inherit_a_rejected_ones_images
+    pipeline = build_pipeline
+    source = gone_source(gone: [], candidates: ["https://ex.com/b.mp3"])
+    source.define_singleton_method(:fetch_next) { |**| {title: "B", audio_url: "https://ex.com/b.mp3", image: "none"} }
+    pipeline.instance_variable_set(:@episode_source, source)
+    pipeline.instance_variable_set(:@rss_episode_image, "/tmp/rejected_episode.jpg")
+    pipeline.instance_variable_set(:@current_episode_feed_image, "/tmp/rejected_feed.jpg")
+
+    result = AudioAssembler.stub(:probe_duration, 300.0) { pipeline.send(:acquire_rss) }
+
+    assert_nil result
+    assert_nil pipeline.instance_variable_get(:@rss_episode_image)
+    assert_nil pipeline.instance_variable_get(:@current_episode_feed_image)
+  end
+
   def test_acquire_rss_gives_up_after_three_gone_picks_with_last_status
     pipeline = build_pipeline
     urls = (1..4).map { |i| "https://ex.com/#{i}.mp3" }

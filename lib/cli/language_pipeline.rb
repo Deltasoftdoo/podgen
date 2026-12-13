@@ -302,12 +302,13 @@ module PodgenCLI
       feed_image = @episode.delete(:image)
       @current_episode_image_none = (feed_image == "none")
       # Per-feed image: supports same values as --image (path, "last", "thumb", "none")
-      @current_episode_feed_image = resolve_feed_image(feed_image) unless @current_episode_image_none
+      @current_episode_feed_image = @current_episode_image_none ? nil : resolve_feed_image(feed_image)
       @current_episode_feed_cover_opts = CoverResolver::OVERLAY_KEYS.each_with_object({}) do |k, h|
         v = @episode.delete(k)
         h[k] = v unless v.nil?
       end
       episode_image_url = @episode.delete(:image_url)
+      @rss_episode_image = nil # a candidate rejected earlier in the run leaves none behind
       logger.phase_end("Fetch Episode")
 
       if @dry_run
