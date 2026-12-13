@@ -76,9 +76,10 @@ class RssGenerator
     formatter.compact = true
     xml = +%(<?xml version="1.0" encoding="UTF-8"?>\n)
     formatter.write(doc.root, xml)
-    AtomicWriter.write(@feed_path, "#{xml}\n")
-    # Every guid this feed has carried stays on record (P29-3).
+    # Every guid this feed has carried stays on record (P29-3). Recorded
+    # before the feed is replaced: a failure in between only reserves a slot.
     FeedGuidRecord.add(File.dirname(@feed_path), replaced + episodes.map { it[:filename] })
+    AtomicWriter.write(@feed_path, "#{xml}\n")
 
     log("Feed written to #{@feed_path}")
     @feed_path

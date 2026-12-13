@@ -69,6 +69,13 @@ class RSSSource
   # Fetches episode metadata with audio enclosures from configured feeds.
   # Returns: [{ title:, description:, audio_url:, pub_date:, link:, feed_url: }]
   # (feed_url: the configured entry's URL). Sorted newest-first. Excludes URLs in exclude_urls set.
+  # Whether the feed entry +feed_url+ listed +url+ at the last
+  # fetch_episodes, excluded items included (P29-1: a candidate whose feed
+  # still lists an earlier episode is a re-post of that same feed).
+  def lists?(feed_url, url)
+    listed.fetch(feed_url, Set.new).include?(UrlCleaner.clean(url))
+  end
+
   def fetch_episodes(exclude_urls: Set.new)
     episodes = []
     # Compared cleaned on both sides: tracking parameters on an enclosure
@@ -85,7 +92,9 @@ class RSSSource
 
       items = fetch_feed_episodes(feed_url, tag: feed_opts[:tag])
       items.each do |item|
-        next if excluded.include?(UrlCleaner.clean(item[:audio_url]))
+        cleaned = UrlCleaner.clean(item[:audio_url])
+        (listed[feed_url] ||= Set.new) << cleaned
+        next if excluded.include?(cleaned)
         item[:feed_url] = feed_url # the entry the episode came from (story-trim anchors, P26-4)
         item[:skip] = feed_opts[:skip] if feed_opts[:skip]
         item[:cut] = feed_opts[:cut] if feed_opts[:cut]
@@ -112,6 +121,10 @@ class RSSSource
   end
 
   private
+
+  def listed
+    @listed ||= {}
+  end
 
   # Distribute RSS items across user topics by keyword matching.
   # Items that don't match any topic go under a fallback bucket.

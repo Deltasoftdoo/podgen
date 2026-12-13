@@ -231,7 +231,7 @@ class EpisodeSource
     end
 
     log("Found #{episodes.length} episodes with audio enclosures")
-    episodes, pending = guard_titles(episodes, force: force, prompt: duplicate_prompt)
+    episodes, pending = guard_titles(episodes, source, force: force, prompt: duplicate_prompt)
     return nil if episodes.empty?
     episodes = filter_by_length(episodes)
     return nil if episodes.empty?
@@ -256,7 +256,7 @@ class EpisodeSource
       feed = weighted_pick(pool, default_weight)
       source = RSSSource.new(feeds: [feed], logger: @logger)
       episodes = source.fetch_episodes(exclude_urls: exclude)
-      episodes, pending = guard_titles(episodes, force: force, prompt: duplicate_prompt)
+      episodes, pending = guard_titles(episodes, source, force: force, prompt: duplicate_prompt)
       episodes = filter_by_length(episodes) if episodes.any?
       picked = pick_first(episodes, pending, duplicate_prompt) if episodes.any?
 
@@ -276,9 +276,10 @@ class EpisodeSource
   # Re-post guard (P10-0): sources re-post a story under a new audio
   # URL with an extended title, which the URL exclusion cannot see. A
   # candidate whose title matches a history title (TitleMatch) is skipped.
-  # With no prompt (P29-1) a same-feed match, a re-post, is written to the
-  # exclusion file, so later runs neither match nor report it; a match from
-  # another feed (possibly another telling) is skipped for this run only.
+  # With no prompt (P29-1) a re-post of the candidate's own feed (same
+  # feed key, and that feed still lists the earlier episode) is written to
+  # the exclusion file, so later runs neither match nor report it; any
+  # other match (possibly another telling) is skipped for this run only.
   # The titles go to the log, the terminal gets one summary line per
   # fetch_next. Under a prompt (--ask-trim)
   # matches stay in the list as `pending` and are asked about only when
@@ -286,7 +287,7 @@ class EpisodeSource
   # whether its feed_key equals one recorded on that entry (same feed —
   # likely a re-post).
   # Returns [kept_episodes, pending (identity hash episode → match)].
-  def guard_titles(episodes, force:, prompt:)
+  def guard_titles(episodes, source, force:, prompt:)
     pending = {}.compare_by_identity
     return [episodes, pending] if force || episodes.empty?
 
@@ -298,7 +299,7 @@ class EpisodeSource
       next false unless match
 
       if prompt.nil?
-        skip_unattended!(ep, match)
+        skip_unattended!(ep, match, source)
         next true
       end
       pending[ep] = match
@@ -365,18 +366,25 @@ class EpisodeSource
 
   # A title match with nobody to ask: counted for the summary line, its
   # title written to the log file only.
-  def skip_unattended!(episode, match)
+  def skip_unattended!(episode, match, source)
     url = UrlCleaner.clean(episode[:audio_url])
     return if excluded_this_run.include?(url)
 
     log_to_file(title_duplicate_line(match))
     @unattended_matches[:skipped] += 1
-    if match[:same_feed] && @persist_skips != false
+    if repost_of_its_own_feed?(episode, match, source) && @persist_skips != false
       exclude_url!(url)
       @unattended_matches[:excluded] += 1
     else
       exclude_for_run!(url)
     end
+  end
+
+  # A feed key can cover many shows of one host, so the key alone is not
+  # enough to write a lasting exclusion with nobody asked: the candidate's
+  # own feed must still list the earlier episode.
+  def repost_of_its_own_feed?(episode, match, source)
+    match[:same_feed] && match[:urls].any? { source.lists?(episode[:feed_url], it) }
   end
 
   def report_unattended_matches
@@ -418,7 +426,8 @@ class EpisodeSource
       next if title.strip.empty?
 
       {basename: e["basename"] || e["date"], date: e["date"], title: title,
-       key: TitleMatch.key(title), feeds: (e["urls"] || []).filter_map { |u| feed_key(u) }.to_set}
+       key: TitleMatch.key(title), urls: e["urls"] || [],
+       feeds: (e["urls"] || []).filter_map { |u| feed_key(u) }.to_set}
     end
   end
 

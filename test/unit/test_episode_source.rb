@@ -121,6 +121,8 @@ class TestEpisodeSource < Minitest::Test
   # --- re-post guard by normalized title (Q-88, P10-0) ---
 
   SPREAKER = "https://api.spreaker.com/download/episode"
+  LUPO_IN_FEED = {title: "Il lupo e il pastore", description: "", duration: nil,
+                  audio_url: "#{SPREAKER}/24548/il-lupo-e-il-pastore-una-favola-di-esopo.mp3"}.freeze
   LUPO_ENTRY = {
     "date" => "2026-04-28", "title" => "Il lupo e il pastore", "basename" => "my_show-2026-04-28",
     "urls" => ["#{SPREAKER}/24548/il-lupo-e-il-pastore-una-favola-di-esopo.mp3"]
@@ -129,7 +131,7 @@ class TestEpisodeSource < Minitest::Test
   def test_fetch_next_same_host_title_match_skipped_next_candidate_returned
     dup = rss_ep("Il lupo e il pastore. Una favola di Esopo", "#{SPREAKER}/24548/il-lupo-e-altre.wav")
     nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24600/lepre.mp3")
-    s, logger = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] })
+    s, logger = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [LUPO_IN_FEED, dup, nxt] })
 
     picked = nil
     _, err = capture_io { picked = with_rss { s.fetch_next } }
@@ -147,7 +149,7 @@ class TestEpisodeSource < Minitest::Test
     other = rss_ep("Il lupo e il pastore", "https://anchor.fm/s/abc/play/1.m4a")
     nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24600/lepre.mp3")
     path = File.join(@tmpdir, "excluded_urls.yml")
-    s, logger = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [*same, other, nxt] }, excluded_path: path)
+    s, logger = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [LUPO_IN_FEED, *same, other, nxt] }, excluded_path: path)
 
     _, err = capture_io { assert_equal nxt, with_rss { s.fetch_next } }
 
@@ -284,7 +286,7 @@ class TestEpisodeSource < Minitest::Test
     path = File.join(@tmpdir, "excluded_urls.yml")
     dup = rss_ep("Il lupo e il pastore", "#{SPREAKER}/24548/x.wav")
     nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24548/y.wav")
-    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] }, excluded_path: path)
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [LUPO_IN_FEED, dup, nxt] }, excluded_path: path)
 
     capture_io { assert_equal nxt, with_rss { s.fetch_next } }
 
@@ -294,6 +296,21 @@ class TestEpisodeSource < Minitest::Test
     _, err = capture_io { assert_equal nxt, with_rss { later.fetch_next } }
     assert_empty err
     refute(logger.lines.any? { it.include?("Already processed as") })
+  end
+
+  # A host can serve many shows under one feed key (every episode URL of
+  # this one starts host/download). Only a candidate whose feed still
+  # lists the earlier episode is a re-post of that feed for certain.
+  def test_fetch_next_unattended_same_key_match_from_a_feed_without_the_earlier_episode_is_not_recorded
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dup = rss_ep("Il lupo e il pastore", "#{SPREAKER}/99001/another-show.mp3")
+    nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/99002/lepre.mp3")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] }, excluded_path: path)
+
+    _, err = capture_io { assert_equal nxt, with_rss { s.fetch_next } }
+
+    refute File.exist?(path)
+    assert_equal "1 candidate skipped as a title match of an earlier episode; titles in the log\n", err
   end
 
   # P26-5 follow-up: a dry run writes nothing; the match is still skipped.
@@ -960,6 +977,8 @@ class TestEpisodeSource < Minitest::Test
     def fetch_episodes(exclude_urls: Set.new)
       @episodes.reject { |e| exclude_urls.include?(e[:audio_url]) }
     end
+
+    def lists?(_feed_url, url) = @episodes.any? { it[:audio_url] == url }
   end
 
   def rss_ep(title, url, duration: nil)

@@ -24,10 +24,11 @@ module FeedGuidRecord
     File.file?(feed_path) ? File.read(feed_path).scan(GUID).flatten : []
   end
 
-  # A record that cannot be read raises: reading it as empty would free
-  # every slot it protects.
+  # A record that cannot be read, or exists but is empty (add never
+  # writes an empty one), raises: reading it as empty would free every
+  # slot it protects.
   def read(dir)
-    YamlLoader.load(path(dir), default: [], raise_on_error: true)
+    YamlLoader.load(path(dir), default: [], raise_on_error: true, empty: :raise)
   end
 
   # Adds +guids+ to the record; never removes one. Written only on change.

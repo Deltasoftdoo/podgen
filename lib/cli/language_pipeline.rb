@@ -375,8 +375,8 @@ module PodgenCLI
     end
 
     # Probes the downloaded audio duration and rejects episodes outside the
-    # configured min_length/max_length range. Returns nil to continue, or an
-    # exit code to abort; unattended, an out-of-range episode raises
+    # configured min_length/max_length range. Returns nil to continue, an
+    # exit code to abort, or :excluded after an x at the prompt; unattended, an out-of-range episode raises
     # LengthOutOfRange (acquire_rss picks the next candidate).
     def enforce_length_post_download
       duration = AudioAssembler.probe_duration(@source_audio_path)
@@ -1392,7 +1392,7 @@ module PodgenCLI
     end
 
     def only_the_title?(description, title)
-      fold = ->(text) { text.to_s.unicode_normalize(:nfkd).downcase.gsub(/[^\p{L}\p{N}]+/, " ").strip }
+      fold = ->(text) { text.to_s.unicode_normalize(:nfkd).gsub(/\p{Mn}/, "").downcase.gsub(/[^\p{L}\p{N}]+/, " ").strip }
       !fold.call(title).empty? && fold.call(description) == fold.call(title)
     end
 

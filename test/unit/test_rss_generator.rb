@@ -275,7 +275,7 @@ class TestRssGenerator < Minitest::Test
 
     written = record_atomic_writes { gen.generate }
 
-    assert_equal [@feed_path, File.join(@dir, "feed_guids.yml")], written
+    assert_equal [File.join(@dir, "feed_guids.yml"), @feed_path], written
     xml = File.read(@feed_path)
     assert xml.start_with?("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss ")
     assert xml.end_with?("</rss>\n")
@@ -302,6 +302,31 @@ class TestRssGenerator < Minitest::Test
       base_url: "https://example.com/test").generate
 
     assert_equal %w[test-2026-01-10.mp3 test-2026-01-15.mp3 test-2026-01-20.mp3], YAML.load_file(record)
+  end
+
+  # The record is written before the feed is replaced: a record that
+  # cannot be read stops the run with the old feed (and its guids) intact.
+  def test_generate_unreadable_record_leaves_the_feed_on_disk_untouched
+    old = "<rss><channel><item><guid isPermaLink=\"false\">test-2026-01-10.mp3</guid></item></channel></rss>"
+    File.write(@feed_path, old)
+    File.write(File.join(@dir, "feed_guids.yml"), "not: a list\n")
+    create_mp3("test-2026-01-15.mp3", 5000)
+    gen = RssGenerator.new(episodes_dir: @episodes_dir, feed_path: @feed_path, title: "Test Pod",
+      base_url: "https://example.com/test")
+
+    assert_raises(RuntimeError) { gen.generate }
+
+    assert_equal old, File.read(@feed_path)
+  end
+
+  def test_generate_empty_record_raises_instead_of_being_read_as_empty
+    File.write(File.join(@dir, "feed_guids.yml"), "")
+    create_mp3("test-2026-01-15.mp3", 5000)
+    gen = RssGenerator.new(episodes_dir: @episodes_dir, feed_path: @feed_path, title: "Test Pod",
+      base_url: "https://example.com/test")
+
+    assert_raises(RuntimeError) { gen.generate }
+    refute File.exist?(@feed_path)
   end
 
   def test_generate_language_feed_adds_to_the_same_record
