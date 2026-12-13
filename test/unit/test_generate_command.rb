@@ -746,6 +746,19 @@ class TestGenerateCommand < Minitest::Test
     assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review --force])[:ask_review]
   end
 
+  # P29-7: --ask-review with no number in front of the show name does not
+  # take the name as its number.
+  def test_initialize_ask_review_before_the_show_name_without_n
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[--ask-review pod])[:ask_review]
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[--force --ask-review pod --date 2026-11-14])[:ask_review]
+    assert_equal 70, PodgenCLI::GenerateOptions.dry_parse(%w[--ask-review 70 pod])[:ask_review]
+    cmd = PodgenCLI::GenerateCommand.new(%w[--ask-review pod], {dry_run: true})
+    assert_equal "pod", cmd.instance_variable_get(:@podcast_name)
+    assert_equal true, cmd.instance_variable_get(:@options)[:ask_review]
+    # After the show name a word in the number's place stays an error.
+    assert_nil PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review high])
+  end
+
   def test_run_ask_review_without_n_and_another_mode_is_refused
     code, err = trim_mode_refusal(%w[--ask-nothing --ask-review])
     assert_equal 1, code

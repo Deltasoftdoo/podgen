@@ -66,6 +66,22 @@ module PodgenCLI
       opts.on("--dry-run", "Validate config, skip API calls") { options[:dry_run] = true }
     end
 
+    # argv as both parsers read it (P29-7): `--ask-review` with no number,
+    # written before the show name, would take the name as its number and
+    # fail. With only options in front of it and a word that is neither an
+    # option nor a number behind it, the flag moves to the end, where it has
+    # no argument. After the show name nothing changes: a word in the
+    # number's place stays an error.
+    def self.normalize(argv)
+      at = argv.index("--ask-review")
+      return argv unless at && argv[0...at].all? { it.start_with?("-") }
+
+      following = argv[at + 1]
+      return argv if following.nil? || following.start_with?("-") || following.match?(/\A[+-]?\d/)
+
+      argv[0...at] + argv[(at + 1)..] + ["--ask-review"]
+    end
+
     # Parses a copy of argv exactly as GenerateCommand does and returns the
     # options hash it would build, or nil when the real parse would fail
     # (invalid, ambiguous or needless option, bad date/time value) or would
@@ -76,7 +92,7 @@ module PodgenCLI
       # Shadow the built-in help/version switches so a dry parse never prints.
       %w[--help --version].each { |name| parser.on(name) { throw :generate_options_exit } }
       parsed = catch(:generate_options_exit) do
-        parser.parse!(argv.dup)
+        parser.parse!(normalize(argv).dup)
         true
       end
       parsed ? options : nil

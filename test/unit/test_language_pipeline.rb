@@ -2553,6 +2553,16 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
+  # P29-7: the review header names where the threshold came from.
+  def test_trim_source_audio_review_header_names_the_show_threshold_when_no_n_is_given
+    pipeline, _source = build_listening_pipeline(options: {ask_review: true}, config: build_config(trim_review: 100))
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"])
+
+    assert_includes seen[:stderr], "Automatic trim rated 85 (the show's trim_review 100 reviews every cut)"
+    refute_includes seen[:stderr], "--ask-review 100"
+  end
+
   def test_trim_source_audio_ask_review_without_n_uses_the_show_trim_review
     pipeline, _source = build_listening_pipeline(options: {ask_review: true}, config: build_config(trim_review: 30))
 
@@ -2567,7 +2577,7 @@ class TestLanguagePipeline < Minitest::Test
 
     _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
 
-    assert_includes seen[:stderr], "rated 40 (under --ask-review 80)"
+    assert_includes seen[:stderr], "rated 40 (under the default threshold 80)"
     assert_equal "reviewed", story_record["method"]
   end
 

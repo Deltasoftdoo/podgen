@@ -535,6 +535,13 @@ module PodgenCLI
       threshold.is_a?(Integer) ? threshold : (@config.trim_review || DEFAULT_REVIEW_THRESHOLD)
     end
 
+    # Where the threshold came from, for the review header (P29-7).
+    def review_threshold_source
+      return "--ask-review" if @options[:ask_review].is_a?(Integer)
+
+      @config.trim_review ? "the show's trim_review" : "the default threshold"
+    end
+
     # Unattended: a counted warning and the configured trim (nil). Under
     # --ask-review the human is there: one line, then the manual prompts.
     def story_trim_failed(error)
@@ -634,7 +641,8 @@ module PodgenCLI
       rating = @story[:rating]
       marking = @story[:marking]
       plan = @story[:plan]
-      why = (review_threshold >= REVIEW_ALL) ? "--ask-review #{REVIEW_ALL} reviews every cut" : "under --ask-review #{review_threshold}"
+      source = review_threshold_source
+      why = (review_threshold >= REVIEW_ALL) ? "#{source} #{REVIEW_ALL} reviews every cut" : "under #{source} #{review_threshold}"
       $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (#{why}): " \
         "start #{rating[:start]}#{feed_input_text(:start)}, end #{rating[:end]}#{feed_input_text(:end)}"
       %i[start end].each do |side|

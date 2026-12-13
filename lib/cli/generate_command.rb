@@ -38,6 +38,7 @@ module PodgenCLI
     def initialize(args, options)
       @options = options
 
+      args.replace(GenerateOptions.normalize(args))
       OptionParser.new { GenerateOptions.define(it, @options) }.parse!(args)
 
       @dry_run = @options[:dry_run] || false

@@ -72,6 +72,11 @@ module TitleMatch
   # Two notes match as stems do, or when one holds every word of the
   # other ("(Andersen)" / "(Hans Christian Andersen)").
   def notes_match?(na, nb)
+    return true if na == nb
+    # Short words on both sides that differ name two parts ("Part I" /
+    # "Part II"); on one side only they are initials or filler.
+    short_a, short_b = [na, nb].map { |n| n.split.to_set - tokens(n) }
+    return false unless short_a.empty? || short_b.empty? || short_a == short_b
     return true if stems_match?(na, nb)
 
     few, many = [tokens(na), tokens(nb)].sort_by(&:size)

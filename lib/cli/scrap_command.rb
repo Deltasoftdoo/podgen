@@ -11,6 +11,7 @@ require_relative File.join(root, "lib", "yaml_loader")
 require_relative File.join(root, "lib", "episode_filtering")
 require_relative File.join(root, "lib", "episode_naming")
 require_relative File.join(root, "lib", "upload_tracker")
+require_relative File.join(root, "lib", "vocab_cache")
 require_relative File.join(root, "lib", "atomic_writer")
 
 module PodgenCLI
@@ -120,6 +121,8 @@ module PodgenCLI
         puts "[dry-run] Would remove #{related_files.length + tail_files.length} file(s) and history entry."
         puts "[dry-run] Would also exclude #{episode_urls.length} URL(s)." if @exclude && can_exclude
         puts "[dry-run] Would regenerate the site." if regenerate
+        labels = VocabCache.for_config(config).first_seen_by(target_base).size
+        puts "[dry-run] Would clear #{labels} first_seen label(s) in vocab_cache.yml." if labels.positive?
         return 0
       end
 
@@ -160,6 +163,7 @@ module PodgenCLI
       if regenerate
         puts "Site regenerated without it (local; the next sync removes the served copies)." if regenerate_site(config)
       end
+      forget_in_vocab_cache(config, target_base)
       0
     end
 
@@ -255,6 +259,17 @@ module PodgenCLI
     rescue => e # skippable: the episode is gone; the next sync regenerates the site
       $stderr.puts "Warning: site regeneration failed: #{e.class}: #{e.message}"
       false
+    end
+
+    # The vocabulary cache keeps the glosses the episode paid for, without
+    # naming a scrapped episode as their first (P29-7).
+    def forget_in_vocab_cache(config, base_name)
+      cache = VocabCache.for_config(config)
+      cleared = cache.forget_episode(base_name)
+      cache.save
+      puts "Vocabulary cache: #{cleared} first_seen label(s) cleared." if cleared.positive?
+    rescue => e # skippable: the episode is gone; a stale label is cosmetic
+      $stderr.puts "Warning: vocabulary cache not updated: #{e.class}: #{e.message}"
     end
 
     def remove_upload_tracking(config, base_name)

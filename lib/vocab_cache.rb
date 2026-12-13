@@ -63,6 +63,20 @@ class VocabCache
     entry
   end
 
+  # Clears the first_seen label of every entry that names +basename+ (a
+  # scrapped episode); the glosses stay. Returns how many were cleared.
+  def forget_episode(basename)
+    named = first_seen_by(basename)
+    named.each { it["first_seen"] = nil }
+    @dirty = true if named.any?
+    named.size
+  end
+
+  # Entries whose first_seen is +basename+.
+  def first_seen_by(basename)
+    @data.values.select { it.is_a?(Hash) && it["first_seen"] == basename }
+  end
+
   def save
     return unless @dirty
 

@@ -43,6 +43,14 @@ class TestTitleMatch < Minitest::Test
     assert_nil TitleMatch.key("Il lupo e il pastore (…)").note
   end
 
+  # P29-7: notes that differ only in a short word are two parts.
+  def test_match_notes_differing_in_a_short_word_are_told_apart
+    refute TitleMatch.match?("The Snow Queen (Part I)", "The Snow Queen (Part II)")
+    refute TitleMatch.match?("Pinocho (Parte I)", "Pinocho (Parte V)")
+    assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (H. C. Andersen)"), "initials on one side only"
+    assert TitleMatch.match?("The Snow Queen (Part I)", "The Snow Queen (part i)")
+  end
+
   def test_match_bracketed_part_number_still_tells_parts_apart
     refute TitleMatch.match?("Pinocchio (2)", "Pinocchio (3)")
   end
