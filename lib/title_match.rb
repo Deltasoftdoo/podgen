@@ -11,6 +11,9 @@ module TitleMatch
   # titles closing with notes match only when the notes match too
   # ("(prima parte)" / "(seconda parte)" are two parts).
   TRAILING_NOTE = /\s*[(\[][^()\[\]\p{Nd}]*[)\]]\s*\z/
+  # i … xxxix as a word of a note ("Part II"); larger ones collide with
+  # words and initials ("di", "C.").
+  ROMAN_NUMERAL = /\A(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})\z/
   MIN_STEM_CHARS = 8
   MIN_PREFIX_CHARS = 12
   MIN_TOKEN_LETTERS = 3
@@ -72,6 +75,11 @@ module TitleMatch
   # Two notes match as stems do, or when one holds every word of the
   # other ("(Andersen)" / "(Hans Christian Andersen)").
   def notes_match?(na, nb)
+    return true if na == nb
+    # Roman numerals on both sides that differ name two parts ("Part I"
+    # / "Part II"); other short words (prepositions, initials) do not.
+    numerals_a, numerals_b = [na, nb].map { |n| n.split.grep(ROMAN_NUMERAL).to_set }
+    return false unless numerals_a.empty? || numerals_b.empty? || numerals_a == numerals_b
     return true if stems_match?(na, nb)
 
     few, many = [tokens(na), tokens(nb)].sort_by(&:size)

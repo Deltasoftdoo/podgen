@@ -38,6 +38,7 @@ module PodgenCLI
     def initialize(args, options)
       @options = options
 
+      args.replace(GenerateOptions.normalize(args))
       OptionParser.new { GenerateOptions.define(it, @options) }.parse!(args)
 
       @dry_run = @options[:dry_run] || false
@@ -200,7 +201,29 @@ module PodgenCLI
       if mode && mode != "--ask-trim" && @options[:snip]
         return refuse("--snip combines only with --ask-trim, not with #{mode}")
       end
-      nil
+      other_pipeline_option_refusal
+    end
+
+    # Options only the language pipeline reads (P29-6). Given to a news
+    # podcast they were parsed and ignored; --from-script on a language
+    # podcast set force and so turned off dedup and the re-post guard.
+    LANGUAGE_ONLY_OPTIONS = {
+      title: "--title", skip: "--skip", cut: "--cut", snip: "--snip", autotrim: "--autotrim",
+      no_autotrim: "--no-autotrim", no_skip: "--no-skip", no_cut: "--no-cut", ask_trim: "--ask-trim",
+      ask_nothing: "--ask-nothing", ask_review: "--ask-review", image: "--image", base_image: "--base-image",
+      lingq: "--lingq", youtube: "--youtube", include_words: "--include"
+    }.freeze
+
+    # The refusal for the first option that belongs to the other pipeline,
+    # or nil. An unknown type is refused later, by preflight_type!.
+    def other_pipeline_option_refusal
+      case @config.type
+      when "news"
+        flag = LANGUAGE_ONLY_OPTIONS.find { |key, _| @options[key] }&.last
+        refuse("#{flag} is only supported for language pipeline podcasts (type: language)") if flag
+      when "language"
+        refuse("--from-script is only supported for news pipeline podcasts (type: news)") if @options[:from_script]
+      end
     end
 
     # The language pipeline's trim modes: at most one per run.

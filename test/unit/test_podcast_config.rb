@@ -666,6 +666,26 @@ class TestPodcastConfig < Minitest::Test
     assert_equal "myshow-2026-03-01a", config.episode_basename(Date.new(2026, 3, 1))
   end
 
+  # P29-3: a regenerated feed no longer lists a scrapped episode; the
+  # record of every guid the feeds have carried still does.
+  def test_episode_basename_scrapped_slot_after_feed_regen_takes_next_suffix
+    write_guidelines("## Format\nShort.\n\n## Tone\nFun.\n\n## Topics\n- News\n")
+    write_feed("feed.xml", ["myshow-2026-02-28.mp3"])
+    File.write(File.join(@output_dir, "feed_guids.yml"), ["myshow-2026-02-28.mp3", "myshow-2026-03-01.mp3"].to_yaml)
+    config = PodcastConfig.new("myshow")
+
+    assert_equal "myshow-2026-03-01a", config.episode_basename(Date.new(2026, 3, 1))
+    assert_equal "myshow-2026-03-02", config.episode_basename(Date.new(2026, 3, 2))
+  end
+
+  def test_episode_basename_unreadable_guid_record_raises_instead_of_freeing_slots
+    write_guidelines("## Format\nShort.\n\n## Tone\nFun.\n\n## Topics\n- News\n")
+    File.write(File.join(@output_dir, "feed_guids.yml"), "- a\n  b: [\n")
+    config = PodcastConfig.new("myshow")
+
+    assert_raises(RuntimeError, Psych::SyntaxError) { config.episode_basename(Date.new(2026, 3, 1)) }
+  end
+
   def test_episode_basename_legacy_bare_guid_in_feed_takes_next_suffix
     write_guidelines("## Format\nShort.\n\n## Tone\nFun.\n\n## Topics\n- News\n")
     File.write(File.join(@output_dir, "feed.xml"),

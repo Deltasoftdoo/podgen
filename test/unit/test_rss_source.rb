@@ -85,6 +85,32 @@ class TestRSSSource < Minitest::Test
     assert_equal "/abs/bg.png", episode[:base_image]
   end
 
+  # P29-1: lists? knows every item of a feed entry, the excluded ones too,
+  # by cleaned URL and per entry (hash or plain string).
+  def test_lists_knows_excluded_items_by_cleaned_url_per_feed_entry
+    xml = lambda do |name|
+      <<~XML
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel><title>x</title><link>x</link><description>x</description>
+          <item><title>Old</title><enclosure url="https://cdn.example.net/#{name}-old.mp3?utm_source=feed" type="audio/mpeg" length="1"/></item>
+          <item><title>New</title><enclosure url="https://cdn.example.net/#{name}-new.mp3" type="audio/mpeg" length="1"/></item>
+        </channel></rss>
+      XML
+    end
+    source = RSSSource.new(feeds: [{url: "https://example.com/a.xml", tag: "a"}, "https://example.com/b.xml"], logger: @logger)
+    source.define_singleton_method(:http_get_with_redirects) { |url, _redirects = nil| xml.call(url[/(\w)\.xml/, 1]) }
+
+    refute source.lists?("https://example.com/a.xml", "https://cdn.example.net/a-old.mp3"), "nothing fetched yet"
+    episodes = source.fetch_episodes(exclude_urls: Set["https://cdn.example.net/a-old.mp3"])
+
+    assert_equal %w[a-new.mp3 b-new.mp3 b-old.mp3?utm_source=feed], episodes.map { File.basename(it[:audio_url]) }.sort
+    assert source.lists?("https://example.com/a.xml", "https://cdn.example.net/a-old.mp3"), "an excluded item is listed"
+    assert source.lists?("https://example.com/a.xml", "https://cdn.example.net/a-old.mp3?utm_medium=x"), "compared cleaned"
+    assert source.lists?("https://example.com/b.xml", "https://cdn.example.net/b-old.mp3"), "a plain-string entry"
+    refute source.lists?("https://example.com/b.xml", "https://cdn.example.net/a-old.mp3"), "per feed entry"
+    refute source.lists?(nil, "https://cdn.example.net/a-old.mp3")
+  end
+
   # P26-4: the story trim matches an episode to its feed entry's anchors
   # by the entry URL, whatever host serves the audio.
   def test_fetch_episodes_carries_the_feed_entry_url

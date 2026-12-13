@@ -29,6 +29,20 @@ class TestMoveCommand < Minitest::Test
     assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-20_timestamps.json"))
   end
 
+  # P29-3: a moved episode's old guid may be held by subscribers; the
+  # vacated day's next episode takes the next letter, also after the feed
+  # was regenerated without it.
+  def test_moved_from_slot_is_not_reused_by_a_new_episode
+    write_episode("mypod-2026-05-16")
+    feed = File.join(File.dirname(@config.episodes_dir), "feed.xml")
+    File.write(feed, "<rss><channel><item><guid isPermaLink=\"false\">mypod-2026-05-16.mp3</guid></item></channel></rss>")
+
+    capture_io { run_move("mypod", "2026-05-16", "2026-05-20") }
+
+    refute_includes File.read(feed), "mypod-2026-05-16.mp3", "the feed was regenerated without the vacated guid"
+    assert_equal "mypod-2026-05-16a", PodcastConfig.new("mypod").episode_basename(Date.new(2026, 5, 16))
+  end
+
   def test_single_with_source_suffix_preserves_target_when_bare
     # source has suffix d → user wants it on target as bare
     write_episode("mypod-2026-05-16d")

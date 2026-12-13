@@ -672,6 +672,35 @@ class TestGenerateCommand < Minitest::Test
       refusal_log_last_line(config))
   end
 
+  # P29-6: an option of the other pipeline is refused before any API call,
+  # never silently ignored.
+  def test_run_language_only_options_on_a_news_pod_are_refused
+    {youtube: "--youtube", lingq: "--lingq", skip: "--skip", image: "--image", include_words: "--include",
+     ask_trim: "--ask-trim", title: "--title", base_image: "--base-image", autotrim: "--autotrim"}.each_with_index do |(key, flag), i|
+      config = setup_refusal_pod("newsonly#{i}", guidelines: "## Podcast\n- type: news\n## Format\nf\n## Tone\nt\n")
+      code = nil
+      _, err = capture_io { code = PodgenCLI::GenerateCommand.new(["newsonly#{i}"], {:verbosity => :quiet, key => true}).run }
+
+      assert_equal 1, code, flag
+      assert_includes err, "Error: #{flag} is only supported for language pipeline podcasts (type: language)"
+      assert_match(/\ARUN-OUTCOME status=error warnings=0 errors=0 first=#{Regexp.escape(flag)} is only supported/, refusal_log_last_line(config))
+    end
+  end
+
+  def test_run_from_script_on_a_language_pod_is_refused_before_the_pipeline
+    config = setup_refusal_pod("langscript", guidelines: "## Podcast\n- type: language\n## Format\nf\n## Tone\nt\n")
+    built = false
+    code = nil
+    cmd = PodgenCLI::GenerateCommand.new(["langscript"], {verbosity: :quiet, from_script: true, force: true})
+    cmd.define_singleton_method(:run_language_pipeline) { (built = true) && 0 }
+    _, err = capture_io { code = cmd.run }
+
+    assert_equal 1, code
+    refute built, "the language pipeline is never built"
+    assert_includes err, "Error: --from-script is only supported for news pipeline podcasts (type: news)"
+    assert_match(/\ARUN-OUTCOME status=error warnings=0 errors=0 first=--from-script is only supported/, refusal_log_last_line(config))
+  end
+
   # --- trim modes (P26-2/P26-3) ---
 
   # One pod per refusal (a refusal releases its run lock: see
@@ -715,6 +744,19 @@ class TestGenerateCommand < Minitest::Test
   def test_initialize_ask_review_without_n_sets_the_mode_with_the_show_default
     assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review])[:ask_review]
     assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review --force])[:ask_review]
+  end
+
+  # P29-7: --ask-review with no number in front of the show name does not
+  # take the name as its number.
+  def test_initialize_ask_review_before_the_show_name_without_n
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[--ask-review pod])[:ask_review]
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[--force --ask-review pod --date 2026-11-14])[:ask_review]
+    assert_equal 70, PodgenCLI::GenerateOptions.dry_parse(%w[--ask-review 70 pod])[:ask_review]
+    cmd = PodgenCLI::GenerateCommand.new(%w[--ask-review pod], {dry_run: true})
+    assert_equal "pod", cmd.instance_variable_get(:@podcast_name)
+    assert_equal true, cmd.instance_variable_get(:@options)[:ask_review]
+    # After the show name a word in the number's place stays an error.
+    assert_nil PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review high])
   end
 
   def test_run_ask_review_without_n_and_another_mode_is_refused

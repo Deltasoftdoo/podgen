@@ -6,6 +6,7 @@ require "optparse"
 root = File.expand_path("../..", __dir__)
 require_relative File.join(root, "lib", "time_value")
 require_relative File.join(root, "lib", "snip_interval")
+require_relative "episode_selector"
 
 module PodgenCLI
   # The single definition of `podgen generate`'s options. GenerateCommand
@@ -49,11 +50,13 @@ module PodgenCLI
       opts.on("--base-image PATH", "Base image for cover generation (with --file or --url)") { |p| options[:base_image] = p }
       opts.on("--lingq", "Enable LingQ upload during generation") { options[:lingq] = true }
       opts.on("--youtube", "Enable YouTube upload during generation") { options[:youtube] = true }
-      opts.on("--date DATE", "Episode date (YYYY-MM-DD, default: today)") do |d|
-        options[:date] = Date.iso8601(d)
-      rescue Date::Error
+      opts.on("--date DATE", "Episode date (YYYY-MM-DD; short forms YYYYMMDD, MM-DD, MMDD, DD use the current year/month; default: today)") do |d|
+        date, suffix = EpisodeSelector::DateParser.parse(d)
         # A ParseError reaches cli.rb's one-line "generate: ..." report
-        raise OptionParser::InvalidArgument, "--date #{d} (expected YYYY-MM-DD)"
+        raise OptionParser::InvalidArgument, "--date #{d} (a date without a slot letter: the slot is assigned)" if suffix
+        options[:date] = date
+      rescue ArgumentError
+        raise OptionParser::InvalidArgument, "--date #{d} (expected #{EpisodeSelector::DateParser::SUPPORTED_FORMS})"
       end
       opts.on("--include WORDS", "Force-include vocabulary lemmas (comma-separated)") { |v| options[:include_words] = Set.new(v.split(",").map { |w| w.strip.downcase }) }
       opts.on("--from-script", "DEPRECATED: prefer 'podgen voice <pod> [--lang LANG]'. Resumes voicing from saved script JSON.") {
@@ -61,6 +64,22 @@ module PodgenCLI
         options[:force] = true
       }
       opts.on("--dry-run", "Validate config, skip API calls") { options[:dry_run] = true }
+    end
+
+    # argv as both parsers read it (P29-7): `--ask-review` with no number,
+    # written before the show name, would take the name as its number and
+    # fail. With only options in front of it and a word that is neither an
+    # option nor a number behind it, the flag moves to the end, where it has
+    # no argument. After the show name nothing changes: a word in the
+    # number's place stays an error.
+    def self.normalize(argv)
+      at = argv.index("--ask-review")
+      return argv unless at && argv[0...at].all? { it.start_with?("-") }
+
+      following = argv[at + 1]
+      return argv if following.nil? || following.start_with?("-") || following.match?(/\A[+-]?\d/)
+
+      argv[0...at] + argv[(at + 1)..] + ["--ask-review"]
     end
 
     # Parses a copy of argv exactly as GenerateCommand does and returns the
@@ -73,7 +92,7 @@ module PodgenCLI
       # Shadow the built-in help/version switches so a dry parse never prints.
       %w[--help --version].each { |name| parser.on(name) { throw :generate_options_exit } }
       parsed = catch(:generate_options_exit) do
-        parser.parse!(argv.dup)
+        parser.parse!(normalize(argv).dup)
         true
       end
       parsed ? options : nil

@@ -425,7 +425,7 @@ class TestLanguagePipeline < Minitest::Test
       AudioAssembler.stub :probe_duration, 700.0 do
         out, _ = capture_io do
           result = pipeline.send(:enforce_length_post_download)
-          assert_equal 0, result, "exclusion is a normal outcome (R1-e): exit 0"
+          assert_equal :excluded, result, "the run picks the next candidate (P29-5)"
         end
       end
     end
@@ -513,6 +513,23 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal 1, pipeline.warnings.length
     assert_includes pipeline.warnings.first, "https://ex.com/a.mp3"
     assert_includes pipeline.warnings.first, "404"
+  end
+
+  # P29-2: a candidate's cover comes from its own data or the config
+  # chain, never from a candidate rejected earlier in the run.
+  def test_acquire_rss_next_candidate_does_not_inherit_a_rejected_ones_images
+    pipeline = build_pipeline
+    source = gone_source(gone: [], candidates: ["https://ex.com/b.mp3"])
+    source.define_singleton_method(:fetch_next) { |**| {title: "B", audio_url: "https://ex.com/b.mp3", image: "none"} }
+    pipeline.instance_variable_set(:@episode_source, source)
+    pipeline.instance_variable_set(:@rss_episode_image, "/tmp/rejected_episode.jpg")
+    pipeline.instance_variable_set(:@current_episode_feed_image, "/tmp/rejected_feed.jpg")
+
+    result = AudioAssembler.stub(:probe_duration, 300.0) { pipeline.send(:acquire_rss) }
+
+    assert_nil result
+    assert_nil pipeline.instance_variable_get(:@rss_episode_image)
+    assert_nil pipeline.instance_variable_get(:@current_episode_feed_image)
   end
 
   def test_acquire_rss_gives_up_after_three_gone_picks_with_last_status
@@ -723,6 +740,33 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "Test", episode[:description]
     assert_empty pipeline.warnings
     assert_includes @logger.messages, "No description could be generated — using the title"
+  end
+
+  # P29-4: a cleaned description that is only the title again is no
+  # synopsis; one is generated from the transcript.
+  def test_clean_or_generate_description_cleaned_to_the_title_is_generated_from_the_transcript
+    pipeline = build_pipeline
+    episode = { title: "La zorra y el cuervo", description: "Escucha más cuentos en nuestra web. La zorra y el cuervo" }
+
+    stub_agent = StubDescriptionAgent.new(clean: "«La Zorra y el Cuervo».", generate: "Una zorra engaña a un cuervo vanidoso.")
+    DescriptionAgent.stub(:new, stub_agent) do
+      pipeline.send(:clean_or_generate_description, episode, "transcript text")
+    end
+
+    assert_equal "Una zorra engaña a un cuervo vanidoso.", episode[:description]
+    assert_empty pipeline.warnings
+  end
+
+  def test_clean_or_generate_description_cleaned_to_the_title_keeps_it_when_nothing_is_generated
+    pipeline = build_pipeline
+    episode = { title: "La zorra y el cuervo", description: "La zorra y el cuervo — suscríbete" }
+
+    stub_agent = StubDescriptionAgent.new(clean: "La zorra y el cuervo", generate: nil)
+    DescriptionAgent.stub(:new, stub_agent) do
+      pipeline.send(:clean_or_generate_description, episode, "transcript text")
+    end
+
+    assert_equal "La zorra y el cuervo", episode[:description]
   end
 
   def test_clean_or_generate_description_cleans_title
@@ -1533,7 +1577,7 @@ class TestLanguagePipeline < Minitest::Test
       FileUtils.rm_rf(archive_root)
       result, source = run_length_prompt("x\n", verdict: verdict, duration: duration)
 
-      assert_equal 0, result
+      assert_equal :excluded, result
       rows = YAML.load_file(File.join(archive_root, "rejected.yml"))
       assert_equal [[reason, "length", duration, "cdn.ex.com/show"]],
         rows.map { [it["reason"], it["prompt"], it["duration"], it["feed_key"]] }
@@ -2092,7 +2136,7 @@ class TestLanguagePipeline < Minitest::Test
       return 1 if queue.empty?
       @episode = queue.shift
       seen[:acquired] << @episode[:title]
-      nil
+      @episode.delete(:acquire_code)
     end
     pipeline.define_singleton_method(:discover_transcript) { throw :trimmed }
     fake_assembler = Object.new
@@ -2206,9 +2250,9 @@ class TestLanguagePipeline < Minitest::Test
       return 1 if queue.empty?
       @episode = queue.shift
       seen[:acquired] << @episode[:title]
-      nil
+      @episode.delete(:acquire_code)
     end
-    pipeline.define_singleton_method(:trim_source_audio) { instance_exec(&trim) if trim; nil }
+    pipeline.define_singleton_method(:trim_source_audio) { (trim && instance_exec(&trim) == :excluded) ? :excluded : nil }
     pipeline.define_singleton_method(:discover_transcript) { nil }
     pipeline.define_singleton_method(:transcribe) do
       instance_exec(&at_transcribe) if at_transcribe
@@ -2272,6 +2316,52 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
     assert_equal [nil, nil, nil, nil], carried.last
     refute_path_exists cut_file, "the abandoned pick's cut file is cleaned up with the run"
+  end
+
+  # P29-5: `x` at a prompt excludes the candidate and the run offers the
+  # next one, as the unattended rejections do.
+  def test_run_x_at_the_trim_prompt_picks_the_next_candidate_in_the_same_run
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true})
+    answers = [:excluded, nil]
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: [tale_text("blue")], trim: -> { answers.shift })
+
+    assert_nil seen[:code]
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal 1, seen[:built]
+    assert_includes @logger.messages, "Picking the next candidate"
+    assert_empty pipeline.warnings, "the owner's own exclusion is no warning"
+  end
+
+  def test_run_x_at_the_length_prompt_picks_the_next_candidate_in_the_same_run
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1).merge(acquire_code: :excluded), candidate(2)],
+      transcripts: [tale_text("blue")])
+
+    assert_nil seen[:code]
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal 1, seen[:built]
+  end
+
+  def test_run_three_exclusions_end_the_run_with_exit_0
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true})
+
+    seen = run_transcribed(pipeline, episodes: (1..4).map { candidate(it) }, transcripts: [], trim: -> { :excluded })
+
+    assert_equal 0, seen[:code]
+    assert_equal ["Tale 1", "Tale 2", "Tale 3"], seen[:acquired]
+    assert_equal 0, seen[:built]
+  end
+
+  def test_run_x_on_a_named_file_ends_the_run_with_exit_0
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true, file: "tale.mp3"})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)], transcripts: [], trim: -> { :excluded })
+
+    assert_equal 0, seen[:code]
+    assert_equal ["Tale 1"], seen[:acquired]
   end
 
   def test_run_final_transcript_of_a_named_file_already_published_is_an_error
@@ -2463,6 +2553,16 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
+  # P29-7: the review header names where the threshold came from.
+  def test_trim_source_audio_review_header_names_the_show_threshold_when_no_n_is_given
+    pipeline, _source = build_listening_pipeline(options: {ask_review: true}, config: build_config(trim_review: 100))
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"])
+
+    assert_includes seen[:stderr], "Automatic trim rated 85 (the show's trim_review 100 reviews every cut)"
+    refute_includes seen[:stderr], "--ask-review 100"
+  end
+
   def test_trim_source_audio_ask_review_without_n_uses_the_show_trim_review
     pipeline, _source = build_listening_pipeline(options: {ask_review: true}, config: build_config(trim_review: 30))
 
@@ -2477,7 +2577,7 @@ class TestLanguagePipeline < Minitest::Test
 
     _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
 
-    assert_includes seen[:stderr], "rated 40 (under --ask-review 80)"
+    assert_includes seen[:stderr], "rated 40 (under the default threshold 80)"
     assert_equal "reviewed", story_record["method"]
   end
 

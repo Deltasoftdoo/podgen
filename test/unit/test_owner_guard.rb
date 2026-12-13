@@ -70,6 +70,9 @@ class TestOwnerGuard < Minitest::Test
     [{}, "generate", %w[pod --help --youtube], true],
     # --- generate: trim modes (P26-2/P26-3) never weaken the guard ---
     [{}, "generate", %w[pod --ask-nothing], false],
+    [{}, "generate", %w[--ask-review pod], false],            # flag before the show name (P29-7)
+    [{}, "generate", %w[--ask-review pod --youtube], true],
+    [{}, "generate", %w[--ask-review pod --lingq], true],
     [{}, "generate", %w[pod --ask-review 80], false],
     [{}, "generate", %w[pod --ask-review 80 --youtube], true],
     [{}, "generate", %w[pod --ask-review], false],            # N optional (P26-4)

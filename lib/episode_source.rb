@@ -90,6 +90,7 @@ class EpisodeSource
   def fetch_next(force: false, rss_filter: nil, duplicate_prompt: nil, persist: true)
     @title_index = nil # built at most once per call (fetch_weighted tries several feeds)
     @persist_skips = persist
+    @unattended_matches = {skipped: 0, excluded: 0}
     rss_feeds = @config.sources["rss"]
     unless rss_feeds.is_a?(Array) && rss_feeds.any?
       raise "Language pipeline requires RSS sources in guidelines.md (## Sources → - rss:)"
@@ -98,12 +99,14 @@ class EpisodeSource
     feeds = resolve_feeds(rss_feeds, rss_filter)
     mode = rss_filter ? "latest" : select_mode
 
-    case mode
+    picked = case mode
     when "cycle", "weights"
       fetch_weighted(feeds, force: force, duplicate_prompt: duplicate_prompt)
     else
       fetch_from_feeds(feeds, force: force, duplicate_prompt: duplicate_prompt)
     end
+    report_unattended_matches
+    picked
   end
 
   def download_audio(episode)
@@ -228,7 +231,7 @@ class EpisodeSource
     end
 
     log("Found #{episodes.length} episodes with audio enclosures")
-    episodes, pending = guard_titles(episodes, force: force, prompt: duplicate_prompt)
+    episodes, pending = guard_titles(episodes, source, force: force, prompt: duplicate_prompt)
     return nil if episodes.empty?
     episodes = filter_by_length(episodes)
     return nil if episodes.empty?
@@ -253,7 +256,7 @@ class EpisodeSource
       feed = weighted_pick(pool, default_weight)
       source = RSSSource.new(feeds: [feed], logger: @logger)
       episodes = source.fetch_episodes(exclude_urls: exclude)
-      episodes, pending = guard_titles(episodes, force: force, prompt: duplicate_prompt)
+      episodes, pending = guard_titles(episodes, source, force: force, prompt: duplicate_prompt)
       episodes = filter_by_length(episodes) if episodes.any?
       picked = pick_first(episodes, pending, duplicate_prompt) if episodes.any?
 
@@ -272,15 +275,19 @@ class EpisodeSource
 
   # Re-post guard (P10-0): sources re-post a story under a new audio
   # URL with an extended title, which the URL exclusion cannot see. A
-  # candidate whose title matches a history title (TitleMatch) is skipped
-  # for this run only when no prompt is given: a fuzzy match makes no
-  # permanent exclusion without a human (P26-6). Under a prompt (--ask-trim)
+  # candidate whose title matches a history title (TitleMatch) is skipped.
+  # With no prompt (P29-1) a re-post of the candidate's own feed (same
+  # feed key, and that feed still lists the earlier episode) is written to
+  # the exclusion file, so later runs neither match nor report it; any
+  # other match (possibly another telling) is skipped for this run only.
+  # The titles go to the log, the terminal gets one summary line per
+  # fetch_next. Under a prompt (--ask-trim)
   # matches stay in the list as `pending` and are asked about only when
   # they would be the pick (still before any download); the match says
   # whether its feed_key equals one recorded on that entry (same feed —
   # likely a re-post).
   # Returns [kept_episodes, pending (identity hash episode → match)].
-  def guard_titles(episodes, force:, prompt:)
+  def guard_titles(episodes, source, force:, prompt:)
     pending = {}.compare_by_identity
     return [episodes, pending] if force || episodes.empty?
 
@@ -292,7 +299,7 @@ class EpisodeSource
       next false unless match
 
       if prompt.nil?
-        skip_duplicate!(ep, match, persist: false)
+        skip_unattended!(ep, match, source)
         next true
       end
       pending[ep] = match
@@ -348,9 +355,55 @@ class EpisodeSource
   end
 
   def report_title_duplicate(match)
-    line = "Already processed as #{match[:basename]} (#{match[:date]}): title match \"#{match[:title]}\""
+    line = title_duplicate_line(match)
     log(line)
     $stderr.puts line
+  end
+
+  def title_duplicate_line(match)
+    "Already processed as #{match[:basename]} (#{match[:date]}): title match \"#{match[:title]}\""
+  end
+
+  # A title match with nobody to ask: counted for the summary line, its
+  # title written to the log file only.
+  def skip_unattended!(episode, match, source)
+    url = UrlCleaner.clean(episode[:audio_url])
+    return if excluded_this_run.include?(url)
+
+    log_to_file(title_duplicate_line(match))
+    @unattended_matches[:skipped] += 1
+    if repost_of_its_own_feed?(episode, match, source) && @persist_skips != false
+      exclude_url!(url)
+      @unattended_matches[:excluded] += 1
+    else
+      exclude_for_run!(url)
+    end
+  end
+
+  # A feed key can cover many shows of one host, so the key alone is not
+  # enough to write a lasting exclusion with nobody asked: the candidate's
+  # own feed must still list the earlier episode.
+  def repost_of_its_own_feed?(episode, match, source)
+    match[:same_feed] && match[:urls].any? { source.lists?(episode[:feed_url], it) }
+  end
+
+  def report_unattended_matches
+    skipped, excluded = @unattended_matches.values_at(:skipped, :excluded)
+    return if skipped.zero?
+
+    what = (skipped == 1) ? "1 candidate skipped as a title match of an earlier episode" : "#{skipped} candidates skipped as title matches of earlier episodes"
+    line = "#{what}#{" (#{excluded} newly excluded)" if excluded.positive?}; titles in the log"
+    log_to_file(line)
+    $stderr.puts line
+  end
+
+  # A tagged line for the log file alone, where the logger can tell the
+  # two apart (the terminal shows the summary instead).
+  def log_to_file(message)
+    target = logger_target
+    entry = "[EpisodeSource] #{message}"
+    quiet = target.method(:log).parameters.any? { |_, name| name == :echo }
+    quiet ? target.log(entry, echo: false) : target.log(entry)
   end
 
   # The history match for a candidate (a same-feed match wins over an
@@ -373,7 +426,8 @@ class EpisodeSource
       next if title.strip.empty?
 
       {basename: e["basename"] || e["date"], date: e["date"], title: title,
-       key: TitleMatch.key(title), feeds: (e["urls"] || []).filter_map { |u| feed_key(u) }.to_set}
+       key: TitleMatch.key(title), urls: e["urls"] || [],
+       feeds: (e["urls"] || []).filter_map { |u| feed_key(u) }.to_set}
     end
   end
 

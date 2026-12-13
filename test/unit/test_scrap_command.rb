@@ -208,6 +208,38 @@ class TestScrapCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # P29-6: --exclude on a show without source URLs says why nothing is excluded.
+  def test_run_exclude_on_a_news_pod_says_nothing_is_excluded
+    scrap_fixture
+    cmd = PodgenCLI::ScrapCommand.new(["scrappod", "2026-03-15", "--exclude"], {dry_run: true})
+    out, = capture_io { cmd.run }
+
+    assert_includes out, "--exclude: nothing excluded (only a language pipeline episode with a recorded source URL can be)"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  # P29-7: the vocabulary cache no longer names the scrapped episode.
+  def test_run_clears_the_scrapped_episodes_first_seen_labels
+    _config, root = scrap_fixture
+    cache = File.join(root, "vocab_cache.yml")
+    File.write(cache, {"gatto" => {"translations" => {"English" => "cat"}, "first_seen" => "scrappod-2026-03-15"},
+                       "cane" => {"translations" => {"English" => "dog"}, "first_seen" => "scrappod-2026-03-10"}}.to_yaml)
+
+    _code, dry, = run_scrap(options: {dry_run: true})
+    assert_includes dry, "[dry-run] Would clear 1 first_seen label(s) in vocab_cache.yml."
+    assert_equal "scrappod-2026-03-15", YAML.load_file(cache)["gatto"]["first_seen"]
+
+    _code, out, = run_scrap
+
+    data = YAML.load_file(cache)
+    assert_nil data["gatto"]["first_seen"]
+    assert_equal "scrappod-2026-03-10", data["cane"]["first_seen"]
+    assert_includes out, "Vocabulary cache: 1 first_seen label(s) cleared."
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   def test_run_dry_run_counts_the_outro_tail_like_the_real_run
     _config, root = scrap_fixture
     FileUtils.mkdir_p(File.join(root, "tails"))

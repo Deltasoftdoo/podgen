@@ -40,6 +40,24 @@ class TestVocabCache < Minitest::Test
     assert_equal ["gatto"], reloaded.lemmas
   end
 
+  # P29-7: a scrapped episode is no longer named as a lemma's first episode.
+  def test_forget_episode_clears_only_that_episodes_first_seen_labels
+    cache = VocabCache.new(@path)
+    cache.store("gatto", translations: {"English" => "cat"}, first_seen: "fiabe-2026-10-01")
+    cache.store("cane", translations: {"English" => "dog"}, first_seen: "fiabe-2026-10-02")
+    cache.save
+
+    reloaded = VocabCache.new(@path)
+    assert_equal 1, reloaded.forget_episode("fiabe-2026-10-01")
+    reloaded.save
+
+    final = VocabCache.new(@path)
+    assert_nil final.fetch("gatto")["first_seen"]
+    assert_equal({"English" => "cat"}, final.fetch("gatto")["translations"])
+    assert_equal "fiabe-2026-10-02", final.fetch("cane")["first_seen"]
+    assert_equal 0, final.forget_episode("fiabe-2026-10-01")
+  end
+
   def test_store_merges_languages_and_keeps_first_seen
     cache = VocabCache.new(@path)
     cache.store("gatto", translations: {"English" => "cat"}, definitions: {"English" => "A feline."},

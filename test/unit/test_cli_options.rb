@@ -262,6 +262,23 @@ class TestCLIOptions < Minitest::Test
     assert_equal Date.new(2026, 10, 5), cmd.instance_variable_get(:@options)[:date]
   end
 
+  # P29-5: generate takes the date forms every other episode command takes.
+  def test_generate_date_short_forms_match_the_other_commands
+    today = Date.today
+    {"1114" => Date.new(today.year, 11, 14), "11-14" => Date.new(today.year, 11, 14),
+     "14" => Date.new(today.year, today.month, 14), "20261114" => Date.new(2026, 11, 14)}.each do |raw, date|
+      cmd = PodgenCLI::GenerateCommand.new(["test_pod", "--date", raw], {dry_run: true})
+      assert_equal date, cmd.instance_variable_get(:@options)[:date], raw
+    end
+  end
+
+  def test_generate_date_with_a_slot_suffix_is_refused
+    code, _, err = run_cli("generate", "test_pod", "--date", "2026-11-14b")
+    assert_equal 2, code
+    assert_includes err, "2026-11-14b"
+    assert_includes err, "slot"
+  end
+
   def test_generate_date_invalid_exits_2_with_one_stderr_line
     code, _, err = run_cli("generate", "test_pod", "--date", "2026-10-32")
     assert_equal 2, code

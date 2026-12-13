@@ -52,6 +52,9 @@ module PodgenCLI
     # skipped for this run only and the next candidate is picked (Q-120).
     class LengthOutOfRange < StandardError; end
 
+    # `x` at the trim or length prompt: the candidate is excluded (P29-5).
+    class CandidateExcluded < StandardError; end
+
     def initialize(config:, options:, logger:, history:, today:)
       @config = config
       @options = options
@@ -123,10 +126,11 @@ module PodgenCLI
     # rejection ends the run. Returns nil to go on, or an exit code.
     def acquire_transcribed_source
       code = acquire_episode
+      raise CandidateExcluded if code == :excluded
       return code if code
 
       setup_staging
-      return 0 if trim_source_audio == :excluded
+      raise CandidateExcluded if trim_source_audio == :excluded
       discover_transcript
       transcribe
       reject_repost!(@reconciled_text || @transcription_result[:text])
@@ -137,16 +141,32 @@ module PodgenCLI
       exclude_current_episode!
       @gone_picks = (@gone_picks || 0) + 1
       raise if @gone_picks >= MAX_GONE_PICKS
+      forget_abandoned_pick
+      retry
+    rescue CandidateExcluded
+      # P29-5: `x` at a prompt (already excluded and archived there) offers
+      # the next candidate in the same run, within the same pick limit; a
+      # named file or URL has none. An exclusion is a normal outcome: exit 0.
+      return 0 if @local_file || @youtube_url
+      @gone_picks = (@gone_picks || 0) + 1
+      if @gone_picks >= MAX_GONE_PICKS
+        logger.log("#{MAX_GONE_PICKS} candidates set aside in this run — stopping")
+        return 0
+      end
+      forget_abandoned_pick
+      retry
+    end
+
+    # Nothing of the abandoned pick reaches the next: its reference text,
+    # its trim record and prompt state; its cut file is still cleaned up.
+    def forget_abandoned_pick
       logger.log("Picking the next candidate")
       @rss_episode_image = nil
-      # Nothing of the abandoned pick reaches the next: its reference text,
-      # its trim record and prompt state; its cut file is still cleaned up.
       @temp_files.concat(@trimmer.temp_files) if @trimmer
       @youtube_captions = @trim_method = @listening_prompt = @trim_reject_reason = nil
       @story = nil
       @prepass_transcript = nil
       @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil
-      retry
     end
 
     # Raises StoryScreen::Rejected when +text+ repeats an episode already
@@ -302,12 +322,13 @@ module PodgenCLI
       feed_image = @episode.delete(:image)
       @current_episode_image_none = (feed_image == "none")
       # Per-feed image: supports same values as --image (path, "last", "thumb", "none")
-      @current_episode_feed_image = resolve_feed_image(feed_image) unless @current_episode_image_none
+      @current_episode_feed_image = @current_episode_image_none ? nil : resolve_feed_image(feed_image)
       @current_episode_feed_cover_opts = CoverResolver::OVERLAY_KEYS.each_with_object({}) do |k, h|
         v = @episode.delete(k)
         h[k] = v unless v.nil?
       end
       episode_image_url = @episode.delete(:image_url)
+      @rss_episode_image = nil # a candidate rejected earlier in the run leaves none behind
       logger.phase_end("Fetch Episode")
 
       if @dry_run
@@ -354,9 +375,10 @@ module PodgenCLI
     end
 
     # Probes the downloaded audio duration and rejects episodes outside the
-    # configured min_length/max_length range. Returns nil to continue, or an
-    # exit code to abort; unattended, an out-of-range episode raises
-    # LengthOutOfRange (acquire_rss picks the next candidate).
+    # configured min_length/max_length range. Returns nil to continue, an
+    # exit code to abort, or :excluded after an x at the prompt; unattended,
+    # an out-of-range episode raises LengthOutOfRange (acquire_rss picks the
+    # next candidate).
     def enforce_length_post_download
       duration = AudioAssembler.probe_duration(@source_audio_path)
       @source_duration = duration
@@ -384,7 +406,7 @@ module PodgenCLI
           archive_rejection(verdict.to_s, "length")
           @episode_source.exclude_url!(@episode[:audio_url])
           logger.log("Excluded #{@episode[:audio_url]}")
-          return 0
+          return :excluded
         else
           archive_rejection("aborted", "length")
           logger.log("Aborted by user")
@@ -514,6 +536,13 @@ module PodgenCLI
       threshold.is_a?(Integer) ? threshold : (@config.trim_review || DEFAULT_REVIEW_THRESHOLD)
     end
 
+    # Where the threshold came from, for the review header (P29-7).
+    def review_threshold_source
+      return "--ask-review" if @options[:ask_review].is_a?(Integer)
+
+      @config.trim_review ? "the show's trim_review" : "the default threshold"
+    end
+
     # Unattended: a counted warning and the configured trim (nil). Under
     # --ask-review the human is there: one line, then the manual prompts.
     def story_trim_failed(error)
@@ -613,7 +642,8 @@ module PodgenCLI
       rating = @story[:rating]
       marking = @story[:marking]
       plan = @story[:plan]
-      why = (review_threshold >= REVIEW_ALL) ? "--ask-review #{REVIEW_ALL} reviews every cut" : "under --ask-review #{review_threshold}"
+      source = review_threshold_source
+      why = (review_threshold >= REVIEW_ALL) ? "#{source} #{REVIEW_ALL} reviews every cut" : "under #{source} #{review_threshold}"
       $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (#{why}): " \
         "start #{rating[:start]}#{feed_input_text(:start)}, end #{rating[:end]}#{feed_input_text(:end)}"
       %i[start end].each do |side|
@@ -1335,6 +1365,14 @@ module PodgenCLI
       else
         episode[:description] = agent.clean(title: episode[:title], description: episode[:description])
 
+        # P29-4: cleaning can leave the title alone (the agent is told to
+        # return it when nothing describes the content) — no synopsis.
+        if only_the_title?(episode[:description], episode[:title])
+          logger.log("Description is only the title after cleaning, generating from transcript")
+          generated = agent.generate(title: episode[:title], transcript: transcript)
+          episode[:description] = generated unless generated.to_s.strip.empty?
+        end
+
         # Detect wrong-language description → regenerate from transcript
         if wrong_language?(episode[:description], lang)
           logger.log("Description language doesn't match transcript (#{lang}), regenerating")
@@ -1352,6 +1390,11 @@ module PodgenCLI
     rescue => e # skippable: LLM cleanup is cosmetic; the original title/description stands
       warn!("Description cleanup failed (#{e.class}: #{e.message})",
         "Description processing failed: #{e.class}: #{e.message} (non-fatal, keeping original)")
+    end
+
+    def only_the_title?(description, title)
+      fold = ->(text) { text.to_s.unicode_normalize(:nfkd).gsub(/\p{Mn}/, "").downcase.gsub(/[^\p{L}\p{N}]+/, " ").strip }
+      !fold.call(title).empty? && fold.call(description) == fold.call(title)
     end
 
     # A degradation the run survived: one log line and one RUN-OUTCOME count.
