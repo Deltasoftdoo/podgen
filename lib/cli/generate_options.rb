@@ -6,6 +6,7 @@ require "optparse"
 root = File.expand_path("../..", __dir__)
 require_relative File.join(root, "lib", "time_value")
 require_relative File.join(root, "lib", "snip_interval")
+require_relative "episode_selector"
 
 module PodgenCLI
   # The single definition of `podgen generate`'s options. GenerateCommand
@@ -49,11 +50,13 @@ module PodgenCLI
       opts.on("--base-image PATH", "Base image for cover generation (with --file or --url)") { |p| options[:base_image] = p }
       opts.on("--lingq", "Enable LingQ upload during generation") { options[:lingq] = true }
       opts.on("--youtube", "Enable YouTube upload during generation") { options[:youtube] = true }
-      opts.on("--date DATE", "Episode date (YYYY-MM-DD, default: today)") do |d|
-        options[:date] = Date.iso8601(d)
-      rescue Date::Error
+      opts.on("--date DATE", "Episode date (YYYY-MM-DD; short forms YYYYMMDD, MM-DD, MMDD, DD use the current year/month; default: today)") do |d|
+        date, suffix = EpisodeSelector::DateParser.parse(d)
         # A ParseError reaches cli.rb's one-line "generate: ..." report
-        raise OptionParser::InvalidArgument, "--date #{d} (expected YYYY-MM-DD)"
+        raise OptionParser::InvalidArgument, "--date #{d} (a date without a slot letter: the slot is assigned)" if suffix
+        options[:date] = date
+      rescue ArgumentError
+        raise OptionParser::InvalidArgument, "--date #{d} (expected #{EpisodeSelector::DateParser::SUPPORTED_FORMS})"
       end
       opts.on("--include WORDS", "Force-include vocabulary lemmas (comma-separated)") { |v| options[:include_words] = Set.new(v.split(",").map { |w| w.strip.downcase }) }
       opts.on("--from-script", "DEPRECATED: prefer 'podgen voice <pod> [--lang LANG]'. Resumes voicing from saved script JSON.") {

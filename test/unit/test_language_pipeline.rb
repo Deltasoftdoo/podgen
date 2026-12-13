@@ -425,7 +425,7 @@ class TestLanguagePipeline < Minitest::Test
       AudioAssembler.stub :probe_duration, 700.0 do
         out, _ = capture_io do
           result = pipeline.send(:enforce_length_post_download)
-          assert_equal 0, result, "exclusion is a normal outcome (R1-e): exit 0"
+          assert_equal :excluded, result, "the run picks the next candidate (P29-5)"
         end
       end
     end
@@ -1577,7 +1577,7 @@ class TestLanguagePipeline < Minitest::Test
       FileUtils.rm_rf(archive_root)
       result, source = run_length_prompt("x\n", verdict: verdict, duration: duration)
 
-      assert_equal 0, result
+      assert_equal :excluded, result
       rows = YAML.load_file(File.join(archive_root, "rejected.yml"))
       assert_equal [[reason, "length", duration, "cdn.ex.com/show"]],
         rows.map { [it["reason"], it["prompt"], it["duration"], it["feed_key"]] }
@@ -2136,7 +2136,7 @@ class TestLanguagePipeline < Minitest::Test
       return 1 if queue.empty?
       @episode = queue.shift
       seen[:acquired] << @episode[:title]
-      nil
+      @episode.delete(:acquire_code)
     end
     pipeline.define_singleton_method(:discover_transcript) { throw :trimmed }
     fake_assembler = Object.new
@@ -2250,9 +2250,9 @@ class TestLanguagePipeline < Minitest::Test
       return 1 if queue.empty?
       @episode = queue.shift
       seen[:acquired] << @episode[:title]
-      nil
+      @episode.delete(:acquire_code)
     end
-    pipeline.define_singleton_method(:trim_source_audio) { instance_exec(&trim) if trim; nil }
+    pipeline.define_singleton_method(:trim_source_audio) { (trim && instance_exec(&trim) == :excluded) ? :excluded : nil }
     pipeline.define_singleton_method(:discover_transcript) { nil }
     pipeline.define_singleton_method(:transcribe) do
       instance_exec(&at_transcribe) if at_transcribe
@@ -2316,6 +2316,52 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
     assert_equal [nil, nil, nil, nil], carried.last
     refute_path_exists cut_file, "the abandoned pick's cut file is cleaned up with the run"
+  end
+
+  # P29-5: `x` at a prompt excludes the candidate and the run offers the
+  # next one, as the unattended rejections do.
+  def test_run_x_at_the_trim_prompt_picks_the_next_candidate_in_the_same_run
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true})
+    answers = [:excluded, nil]
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: [tale_text("blue")], trim: -> { answers.shift })
+
+    assert_nil seen[:code]
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal 1, seen[:built]
+    assert_includes @logger.messages, "Picking the next candidate"
+    assert_empty pipeline.warnings, "the owner's own exclusion is no warning"
+  end
+
+  def test_run_x_at_the_length_prompt_picks_the_next_candidate_in_the_same_run
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1).merge(acquire_code: :excluded), candidate(2)],
+      transcripts: [tale_text("blue")])
+
+    assert_nil seen[:code]
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal 1, seen[:built]
+  end
+
+  def test_run_three_exclusions_end_the_run_with_exit_0
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true})
+
+    seen = run_transcribed(pipeline, episodes: (1..4).map { candidate(it) }, transcripts: [], trim: -> { :excluded })
+
+    assert_equal 0, seen[:code]
+    assert_equal ["Tale 1", "Tale 2", "Tale 3"], seen[:acquired]
+    assert_equal 0, seen[:built]
+  end
+
+  def test_run_x_on_a_named_file_ends_the_run_with_exit_0
+    pipeline = build_pipeline(options: {verbosity: :normal, ask_trim: true, file: "tale.mp3"})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)], transcripts: [], trim: -> { :excluded })
+
+    assert_equal 0, seen[:code]
+    assert_equal ["Tale 1"], seen[:acquired]
   end
 
   def test_run_final_transcript_of_a_named_file_already_published_is_an_error

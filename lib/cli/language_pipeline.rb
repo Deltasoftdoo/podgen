@@ -52,6 +52,9 @@ module PodgenCLI
     # skipped for this run only and the next candidate is picked (Q-120).
     class LengthOutOfRange < StandardError; end
 
+    # `x` at the trim or length prompt: the candidate is excluded (P29-5).
+    class CandidateExcluded < StandardError; end
+
     def initialize(config:, options:, logger:, history:, today:)
       @config = config
       @options = options
@@ -123,10 +126,11 @@ module PodgenCLI
     # rejection ends the run. Returns nil to go on, or an exit code.
     def acquire_transcribed_source
       code = acquire_episode
+      raise CandidateExcluded if code == :excluded
       return code if code
 
       setup_staging
-      return 0 if trim_source_audio == :excluded
+      raise CandidateExcluded if trim_source_audio == :excluded
       discover_transcript
       transcribe
       reject_repost!(@reconciled_text || @transcription_result[:text])
@@ -137,16 +141,32 @@ module PodgenCLI
       exclude_current_episode!
       @gone_picks = (@gone_picks || 0) + 1
       raise if @gone_picks >= MAX_GONE_PICKS
+      forget_abandoned_pick
+      retry
+    rescue CandidateExcluded
+      # P29-5: `x` at a prompt (already excluded and archived there) offers
+      # the next candidate in the same run, within the same pick limit; a
+      # named file or URL has none. An exclusion is a normal outcome: exit 0.
+      return 0 if @local_file || @youtube_url
+      @gone_picks = (@gone_picks || 0) + 1
+      if @gone_picks >= MAX_GONE_PICKS
+        logger.log("#{MAX_GONE_PICKS} candidates set aside in this run — stopping")
+        return 0
+      end
+      forget_abandoned_pick
+      retry
+    end
+
+    # Nothing of the abandoned pick reaches the next: its reference text,
+    # its trim record and prompt state; its cut file is still cleaned up.
+    def forget_abandoned_pick
       logger.log("Picking the next candidate")
       @rss_episode_image = nil
-      # Nothing of the abandoned pick reaches the next: its reference text,
-      # its trim record and prompt state; its cut file is still cleaned up.
       @temp_files.concat(@trimmer.temp_files) if @trimmer
       @youtube_captions = @trim_method = @listening_prompt = @trim_reject_reason = nil
       @story = nil
       @prepass_transcript = nil
       @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil
-      retry
     end
 
     # Raises StoryScreen::Rejected when +text+ repeats an episode already
@@ -385,7 +405,7 @@ module PodgenCLI
           archive_rejection(verdict.to_s, "length")
           @episode_source.exclude_url!(@episode[:audio_url])
           logger.log("Excluded #{@episode[:audio_url]}")
-          return 0
+          return :excluded
         else
           archive_rejection("aborted", "length")
           logger.log("Aborted by user")

@@ -288,7 +288,7 @@ podgen test hn
 
 | Flag                | Description                                                                  |
 | ------------------- | ---------------------------------------------------------------------------- |
-| `--date YYYY-MM-DD` | Episode date (default: today). Useful for backfilling missed days            |
+| `--date YYYY-MM-DD` | Episode date (default: today). Useful for backfilling missed days. Short forms as in the other commands: `YYYYMMDD`, `MM-DD`, `MMDD`, `DD` (current year/month); no slot letter |
 | `--dry-run`         | Validate config and skip API calls + file output                             |
 | `--lingq`           | Upload to LingQ after generation (language pipeline)                         |
 | `--youtube`         | Upload to YouTube after generation (language pipeline)                       |
@@ -629,7 +629,7 @@ Accepts the same formats as RSS `itunes_duration`: plain seconds (`120`), `MM:SS
 
 1. **Pre-download**: episodes whose `itunes_duration` falls outside `[min_length, max_length]` are dropped before download. A summary line logs how many were kept and why others were filtered (`Length filter [2:00–9:30]: 59/60 kept, 1 too long`).
 2. **Post-download**: the actual audio duration is probed (covers feeds without reliable `itunes_duration`). If outside range:
-   - With `--ask-trim`: prompt `[t]rim manually / e[x]clude / [a]bort?` — `x` writes the URL to `excluded_urls.yml` so future runs skip it.
+   - With `--ask-trim`: prompt `[t]rim manually / e[x]clude / [a]bort?` — `x` writes the URL to `excluded_urls.yml` so future runs skip it, and the run offers the next candidate.
    - Without `--ask-trim`: log a warning, skip the episode for this run only (nothing is written to `excluded_urls.yml`) and pick the next candidate — at most three picks per run, counted together with gone (404/410) sources; exit 1 when no candidate in range remains.
 
 Episodes with missing or unparseable `itunes_duration` pass the pre-download filter and are validated post-download.
@@ -643,7 +643,7 @@ podgen generate lahko_noc --ask-trim
 podgen generate lahko_noc --file story.mp3 --ask-trim
 ```
 
-At either prompt, type `x` to exclude the episode — this adds its source URL to the excluded list and stops processing (same as `podgen exclude`). Useful when you hear during preview that an episode isn't worth processing. A value that is not a time (a typo such as `e43`) is asked for again, three attempts in all; after the third the candidate is excluded as if you had typed `x`.
+At either prompt, type `x` to exclude the episode — this adds its source URL to the excluded list (same as `podgen exclude`) and the run offers the next candidate from the feeds, at most three picks per run (a source named with `--file` or `--url` has no next candidate: the run ends, exit 0). Useful when you hear during preview that an episode isn't worth processing. A value that is not a time (a typo such as `e43`) is asked for again, three attempts in all; after the third the candidate is excluded as if you had typed `x`.
 
 #### Automatic story trimming
 
