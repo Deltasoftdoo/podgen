@@ -136,8 +136,33 @@ class TestEpisodeSource < Minitest::Test
 
     assert_equal nxt, picked
     line = 'Already processed as my_show-2026-04-28 (2026-04-28): title match "Il lupo e il pastore"'
-    assert_includes err, line
     assert(logger.lines.any? { |l| l.include?(line) }, "log line missing: #{logger.lines.inspect}")
+    # P29-1: the terminal carries one summary line, the titles go to the log.
+    refute_includes err, line
+    assert_equal "1 candidate skipped as a title match of an earlier episode (1 newly excluded); titles in the log\n", err
+  end
+
+  def test_fetch_next_unattended_title_matches_are_summed_in_one_line
+    same = (1..2).map { rss_ep("Il lupo e il pastore", "#{SPREAKER}/24548/#{it}.wav") }
+    other = rss_ep("Il lupo e il pastore", "https://anchor.fm/s/abc/play/1.m4a")
+    nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24600/lepre.mp3")
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    s, logger = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [*same, other, nxt] }, excluded_path: path)
+
+    _, err = capture_io { assert_equal nxt, with_rss { s.fetch_next } }
+
+    assert_equal "3 candidates skipped as title matches of earlier episodes (2 newly excluded); titles in the log\n", err
+    assert_equal 3, logger.lines.count { it.include?("Already processed as my_show-2026-04-28") }
+    assert_equal same.map { it[:audio_url] }.sort, YAML.load_file(path).sort
+  end
+
+  def test_fetch_next_no_title_match_prints_no_summary
+    nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24600/lepre.mp3")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [nxt] })
+
+    _, err = capture_io { assert_equal nxt, with_rss { s.fetch_next } }
+
+    assert_empty err
   end
 
   def test_fetch_next_different_story_same_opening_not_skipped
@@ -154,7 +179,7 @@ class TestEpisodeSource < Minitest::Test
     _, err = capture_io { picked = with_rss { s.fetch_next } }
 
     assert_nil picked
-    assert_includes err, "Already processed as my_show-2026-04-28"
+    assert_equal "1 candidate skipped as a title match of an earlier episode; titles in the log\n", err
     assert(logger.lines.any? { |l| l.include?("Already processed as my_show-2026-04-28") })
   end
 
@@ -253,8 +278,9 @@ class TestEpisodeSource < Minitest::Test
     assert_equal [asked_one, same].map { it[:audio_url] }.sort, YAML.load_file(path).sort
   end
 
-  # P26-6: the fuzzy title match makes no permanent exclusion unattended.
-  def test_fetch_next_unattended_same_feed_match_skipped_for_the_run_without_writing
+  # P29-1: unattended, a same-feed title match (a re-post) is written to
+  # the exclusion file, so a later run neither matches nor reports it.
+  def test_fetch_next_unattended_same_feed_match_is_recorded_and_not_reported_again
     path = File.join(@tmpdir, "excluded_urls.yml")
     dup = rss_ep("Il lupo e il pastore", "#{SPREAKER}/24548/x.wav")
     nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24548/y.wav")
@@ -262,7 +288,12 @@ class TestEpisodeSource < Minitest::Test
 
     capture_io { assert_equal nxt, with_rss { s.fetch_next } }
 
-    refute File.exist?(path)
+    assert_equal [dup[:audio_url]], YAML.load_file(path)
+    later, logger = guard_source(history: [LUPO_ENTRY, { "title" => "x", "urls" => YAML.load_file(path) }],
+      feeds: { "f" => [dup, nxt] }, excluded_path: path)
+    _, err = capture_io { assert_equal nxt, with_rss { later.fetch_next } }
+    assert_empty err
+    refute(logger.lines.any? { it.include?("Already processed as") })
   end
 
   # P26-5 follow-up: a dry run writes nothing; the match is still skipped.
