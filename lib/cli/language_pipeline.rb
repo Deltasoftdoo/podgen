@@ -1336,6 +1336,14 @@ module PodgenCLI
       else
         episode[:description] = agent.clean(title: episode[:title], description: episode[:description])
 
+        # P29-4: cleaning can leave the title alone (the agent is told to
+        # return it when nothing describes the content) — no synopsis.
+        if only_the_title?(episode[:description], episode[:title])
+          logger.log("Description is only the title after cleaning, generating from transcript")
+          generated = agent.generate(title: episode[:title], transcript: transcript)
+          episode[:description] = generated unless generated.to_s.strip.empty?
+        end
+
         # Detect wrong-language description → regenerate from transcript
         if wrong_language?(episode[:description], lang)
           logger.log("Description language doesn't match transcript (#{lang}), regenerating")
@@ -1353,6 +1361,11 @@ module PodgenCLI
     rescue => e # skippable: LLM cleanup is cosmetic; the original title/description stands
       warn!("Description cleanup failed (#{e.class}: #{e.message})",
         "Description processing failed: #{e.class}: #{e.message} (non-fatal, keeping original)")
+    end
+
+    def only_the_title?(description, title)
+      fold = ->(text) { text.to_s.unicode_normalize(:nfkd).downcase.gsub(/[^\p{L}\p{N}]+/, " ").strip }
+      !fold.call(title).empty? && fold.call(description) == fold.call(title)
     end
 
     # A degradation the run survived: one log line and one RUN-OUTCOME count.

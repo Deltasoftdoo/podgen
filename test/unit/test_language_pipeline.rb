@@ -742,6 +742,33 @@ class TestLanguagePipeline < Minitest::Test
     assert_includes @logger.messages, "No description could be generated — using the title"
   end
 
+  # P29-4: a cleaned description that is only the title again is no
+  # synopsis; one is generated from the transcript.
+  def test_clean_or_generate_description_cleaned_to_the_title_is_generated_from_the_transcript
+    pipeline = build_pipeline
+    episode = { title: "La zorra y el cuervo", description: "Escucha más cuentos en nuestra web. La zorra y el cuervo" }
+
+    stub_agent = StubDescriptionAgent.new(clean: "«La Zorra y el Cuervo».", generate: "Una zorra engaña a un cuervo vanidoso.")
+    DescriptionAgent.stub(:new, stub_agent) do
+      pipeline.send(:clean_or_generate_description, episode, "transcript text")
+    end
+
+    assert_equal "Una zorra engaña a un cuervo vanidoso.", episode[:description]
+    assert_empty pipeline.warnings
+  end
+
+  def test_clean_or_generate_description_cleaned_to_the_title_keeps_it_when_nothing_is_generated
+    pipeline = build_pipeline
+    episode = { title: "La zorra y el cuervo", description: "La zorra y el cuervo — suscríbete" }
+
+    stub_agent = StubDescriptionAgent.new(clean: "La zorra y el cuervo", generate: nil)
+    DescriptionAgent.stub(:new, stub_agent) do
+      pipeline.send(:clean_or_generate_description, episode, "transcript text")
+    end
+
+    assert_equal "La zorra y el cuervo", episode[:description]
+  end
+
   def test_clean_or_generate_description_cleans_title
     pipeline = build_pipeline
     episode = { title: "CATEGORY: Real Title", description: "Desc" }
