@@ -208,6 +208,17 @@ class TestScrapCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # P29-6: --exclude on a show without source URLs says why nothing is excluded.
+  def test_run_exclude_on_a_news_pod_says_nothing_is_excluded
+    scrap_fixture
+    cmd = PodgenCLI::ScrapCommand.new(["scrappod", "2026-03-15", "--exclude"], {dry_run: true})
+    out, = capture_io { cmd.run }
+
+    assert_includes out, "--exclude: nothing to exclude (only language pipeline episodes record a source URL)"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   def test_run_dry_run_counts_the_outro_tail_like_the_real_run
     _config, root = scrap_fixture
     FileUtils.mkdir_p(File.join(root, "tails"))

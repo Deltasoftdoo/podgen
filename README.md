@@ -313,7 +313,7 @@ podgen voice fulgur_news 2026-04-26 --force
 podgen render fulgur_news 0426
 ```
 
-`--from-script` still works for backwards compatibility (it now reads the canonical JSON when present), but emits a deprecation notice pointing at `podgen voice`.
+`--from-script` still works for backwards compatibility (it now reads the canonical JSON when present), but emits a deprecation notice pointing at `podgen voice`. It belongs to the news pipeline: on a language podcast it is refused.
 
 Language pipeline only:
 
@@ -337,7 +337,7 @@ Language pipeline only:
 | `--base-image PATH` | Base image for title-overlay cover generation                                |
 | `--include WORDS`   | Force-include these vocabulary lemmas (comma-separated) in the annotation   |
 
-`--skip-intro`, `--cut-outro` and `--ask-skip` are aliases of `--skip`, `--cut` and `--ask-trim`. `--skip`/`--cut`/`--autotrim` override per-feed and `## Audio` config. The `--no-*` variants force-disable a setting that would otherwise apply.
+`--skip-intro`, `--cut-outro` and `--ask-skip` are aliases of `--skip`, `--cut` and `--ask-trim`. `--skip`/`--cut`/`--autotrim` override per-feed and `## Audio` config. The `--no-*` variants force-disable a setting that would otherwise apply. These options belong to the language pipeline: given to a news podcast, `generate` refuses the run with `--<option> is only supported for language pipeline podcasts` before any API call.
 
 ## First Run
 
